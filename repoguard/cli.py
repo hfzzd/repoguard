@@ -4,6 +4,8 @@ Perintah:
     repoguard pindai [JALUR] [--abaikan POLA ...]
                                    Pindai berkas atau direktori (bawaan: .)
     repoguard pola                 Tampilkan semua pola rahasia yang dipindai
+    repoguard pasang-hook [--timpa]
+                                   Pasang git pre-commit hook
     repoguard --version            Tampilkan versi
 
 Kode keluar: 0 kalau bersih, 1 kalau ada rahasia ditemukan, 2 kalau
@@ -20,6 +22,7 @@ import sys
 
 from repoguard import __version__
 from repoguard.abaikan import validasi_pola
+from repoguard.hook import pasang_hook
 from repoguard.pemindai import Temuan, pindai_jalur
 from repoguard.pola import POLA_RAHASIA
 
@@ -82,6 +85,12 @@ def _perintah_pola() -> int:
     return 0
 
 
+def _perintah_pasang_hook(timpa: bool) -> int:
+    kode, pesan = pasang_hook(timpa=timpa)
+    print(pesan, file=sys.stderr if kode else sys.stdout)
+    return kode
+
+
 def _buat_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="repoguard",
@@ -107,6 +116,14 @@ def _buat_parser() -> argparse.ArgumentParser:
         ),
     )
     sub.add_parser("pola", help="Tampilkan semua pola rahasia yang dipindai")
+    hook = sub.add_parser(
+        "pasang-hook", help="Pasang git pre-commit hook RepoGuard"
+    )
+    hook.add_argument(
+        "--timpa",
+        action="store_true",
+        help="Timpa hook pre-commit yang sudah ada",
+    )
     return parser
 
 
@@ -117,5 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         return _perintah_pindai(args.jalur, args.abaikan)
     if args.perintah == "pola":
         return _perintah_pola()
+    if args.perintah == "pasang-hook":
+        return _perintah_pasang_hook(args.timpa)
     parser.print_help()
     return 0

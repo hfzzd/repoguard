@@ -50,6 +50,21 @@ fixtures/*.csv
 $ python3 -m repoguard pindai --abaikan '*.log' --abaikan 'data-contoh/'
 ```
 
+## Pasang sebagai git hook
+
+Sekali pasang, setiap commit otomatis dipindai — commit batal sendiri
+kalau ada rahasia:
+
+```bash
+$ python3 -m repoguard pasang-hook
+Hook pre-commit RepoGuard terpasang di .git/hooks/pre-commit. ...
+```
+
+Kalau sudah ada hook pre-commit lain, RepoGuard tidak menimpanya
+(supaya hook lamamu aman); pakai `--timpa` kalau memang mau
+menggantinya. Lepas hook kapan saja dengan menghapus berkas
+`.git/hooks/pre-commit`.
+
 ## Yang dipindai (Day-1)
 
 - Kunci AWS (Access Key ID + Secret Access Key)
@@ -65,4 +80,5 @@ $ python3 -m repoguard pindai --abaikan '*.log' --abaikan 'data-contoh/'
 ## Rencana
 
 - [x] Day-1: pola rahasia + mesin pemindai + CLI `pindai`
-- [ ] Day-2: daftar abaikan (`.repoguardignore`), perintah `pasang-hook`, unit test
+- [x] Day-2: daftar abaikan (`.repoguardignore`), perintah `pasang-hook`
+- [ ] Day-2: unit test
