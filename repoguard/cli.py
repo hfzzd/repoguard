@@ -1,0 +1,101 @@
+"""Antarmuka baris perintah RepoGuard.
+
+Perintah:
+    repoguard pindai [JALUR]   Pindai berkas atau direktori (bawaan: .)
+    repoguard pola             Tampilkan semua pola rahasia yang dipindai
+    repoguard --version        Tampilkan versi
+
+Kode keluar: 0 kalau bersih, 1 kalau ada rahasia ditemukan, 2 kalau
+penggunaan salah (mis. jalur tidak ada). Kode 1 inilah yang membuat
+RepoGuard cocok dipasang sebagai git hook pre-commit: commit batal
+otomatis saat ada rahasia.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+from repoguard import __version__
+from repoguard.pemindai import Temuan, pindai_jalur
+from repoguard.pola import POLA_RAHASIA
+
+
+def _tampilkan_temuan(temuan: list[Temuan]) -> None:
+    """Cetak temuan dengan potongan tersensor, dikelompokkan per berkas."""
+    berkas_terakhir = ""
+    for t in temuan:
+        if t.berkas != berkas_terakhir:
+            print(f"\n{t.berkas}")
+            berkas_terakhir = t.berkas
+        print(
+            f"  baris {t.baris}, kolom {t.kolom}: "
+            f"[{t.tingkat}] {t.deskripsi} ({t.pola})"
+        )
+        print(f"    -> {t.sensor()}")
+
+
+def _perintah_pindai(jalur: str) -> int:
+    if not os.path.exists(jalur):
+        print(f"Jalur tidak ditemukan: {jalur}", file=sys.stderr)
+        return 2
+    temuan = pindai_jalur(jalur)
+    if not temuan:
+        print("Bersih — tidak ada rahasia yang ditemukan. Aman untuk commit.")
+        return 0
+    print(
+        f"PERINGATAN: {len(temuan)} kemungkinan rahasia ditemukan "
+        f"di {len({t.berkas for t in temuan})} berkas."
+    )
+    _tampilkan_temuan(temuan)
+    tinggi = sum(1 for t in temuan if t.tingkat == "tinggi")
+    print(
+        f"\nRingkasan: {len(temuan)} temuan "
+        f"({tinggi} tingkat tinggi, {len(temuan) - tinggi} tingkat sedang)."
+    )
+    print(
+        "Hapus atau pindahkan rahasia itu ke variabel lingkungan / "
+        "secret manager sebelum commit."
+    )
+    return 1
+
+
+def _perintah_pola() -> int:
+    print(f"RepoGuard memindai {len(POLA_RAHASIA)} pola bernama + detektor entropi:\n")
+    for pola in POLA_RAHASIA:
+        print(f"  {pola.nama:<28} [{pola.tingkat}] {pola.deskripsi}")
+    print(
+        "\n  high-entropy-string         [sedang] "
+        "String ber-entropi tinggi (kemungkinan token acak)"
+    )
+    return 0
+
+
+def _buat_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="repoguard",
+        description=(
+            "Pemindai rahasia pre-commit — cegah API key, token, dan "
+            "password bocor ke Git."
+        ),
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="perintah")
+    pindai = sub.add_parser(
+        "pindai", help="Pindai berkas atau direktori (bawaan: direktori kerja)"
+    )
+    pindai.add_argument("jalur", nargs="?", default=".", help="Berkas/direktori")
+    sub.add_parser("pola", help="Tampilkan semua pola rahasia yang dipindai")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _buat_parser()
+    args = parser.parse_args(argv)
+    if args.perintah == "pindai":
+        return _perintah_pindai(args.jalur)
+    if args.perintah == "pola":
+        return _perintah_pola()
+    parser.print_help()
+    return 0
