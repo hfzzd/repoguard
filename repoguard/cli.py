@@ -1,9 +1,10 @@
 """Antarmuka baris perintah RepoGuard.
 
 Perintah:
-    repoguard pindai [JALUR]   Pindai berkas atau direktori (bawaan: .)
-    repoguard pola             Tampilkan semua pola rahasia yang dipindai
-    repoguard --version        Tampilkan versi
+    repoguard pindai [JALUR] [--abaikan POLA ...]
+                                   Pindai berkas atau direktori (bawaan: .)
+    repoguard pola                 Tampilkan semua pola rahasia yang dipindai
+    repoguard --version            Tampilkan versi
 
 Kode keluar: 0 kalau bersih, 1 kalau ada rahasia ditemukan, 2 kalau
 penggunaan salah (mis. jalur tidak ada). Kode 1 inilah yang membuat
@@ -18,6 +19,7 @@ import os
 import sys
 
 from repoguard import __version__
+from repoguard.abaikan import validasi_pola
 from repoguard.pemindai import Temuan, pindai_jalur
 from repoguard.pola import POLA_RAHASIA
 
@@ -36,11 +38,19 @@ def _tampilkan_temuan(temuan: list[Temuan]) -> None:
         print(f"    -> {t.sensor()}")
 
 
-def _perintah_pindai(jalur: str) -> int:
+def _perintah_pindai(jalur: str, pola_tambahan: list[str] | None = None) -> int:
     if not os.path.exists(jalur):
         print(f"Jalur tidak ditemukan: {jalur}", file=sys.stderr)
         return 2
-    temuan = pindai_jalur(jalur)
+    for pola in pola_tambahan or []:
+        kesalahan = validasi_pola(pola)
+        if kesalahan is not None:
+            print(
+                f"{kesalahan} — perbaiki penulisannya ya, lalu coba lagi.",
+                file=sys.stderr,
+            )
+            return 2
+    temuan = pindai_jalur(jalur, pola_tambahan=pola_tambahan)
     if not temuan:
         print("Bersih — tidak ada rahasia yang ditemukan. Aman untuk commit.")
         return 0
@@ -86,6 +96,16 @@ def _buat_parser() -> argparse.ArgumentParser:
         "pindai", help="Pindai berkas atau direktori (bawaan: direktori kerja)"
     )
     pindai.add_argument("jalur", nargs="?", default=".", help="Berkas/direktori")
+    pindai.add_argument(
+        "--abaikan",
+        action="append",
+        default=[],
+        metavar="POLA",
+        help=(
+            "Pola glob yang dilewati saat memindai "
+            "(boleh dipakai berulang; lihat .repoguardignore)"
+        ),
+    )
     sub.add_parser("pola", help="Tampilkan semua pola rahasia yang dipindai")
     return parser
 
@@ -94,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = _buat_parser()
     args = parser.parse_args(argv)
     if args.perintah == "pindai":
-        return _perintah_pindai(args.jalur)
+        return _perintah_pindai(args.jalur, args.abaikan)
     if args.perintah == "pola":
         return _perintah_pola()
     parser.print_help()

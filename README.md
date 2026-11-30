@@ -26,6 +26,30 @@ $ python3 -m repoguard pindai src/
 Kalau ditemukan rahasia, RepoGuard keluar dengan kode 1 — jadi bisa
 dipasang sebagai git hook pre-commit dan commit otomatis batal.
 
+## Mengabaikan berkas (`.repoguardignore`)
+
+Ada berkas yang memang berisi contoh rahasia, misalnya data latih atau
+dokumen? Tulis polanya di `.repoguardignore` di root proyek, satu pola
+glob per baris (baris kosong dan `#` komentar diabaikan):
+
+```
+# contoh .repoguardignore
+*.log
+data-contoh/
+fixtures/*.csv
+```
+
+- Pola tanpa `/` (mis. `*.log`) cocok dengan nama berkas di kedalaman
+  mana pun; pola dengan `/` cocok dengan path relatif dari root pindai;
+  pola yang diakhiri `/` mengabaikan satu direktori beserta isinya.
+- Pola yang tidak valid (mis. `[a-` yang kurungnya tak tertutup)
+  dilewati dengan peringatan — pemindaian tetap jalan.
+- Pola tambahan bisa diberikan langsung dari CLI, boleh berulang:
+
+```bash
+$ python3 -m repoguard pindai --abaikan '*.log' --abaikan 'data-contoh/'
+```
+
 ## Yang dipindai (Day-1)
 
 - Kunci AWS (Access Key ID + Secret Access Key)

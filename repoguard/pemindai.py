@@ -13,8 +13,15 @@ from __future__ import annotations
 import math
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 
+from repoguard.abaikan import (
+    NAMA_BERKAS_ABAIKAN,
+    apakah_diabaikan,
+    baca_pola_abaikan,
+    saring_pola,
+)
 from repoguard.pola import POLA_RAHASIA
 
 # String ber-entropi tinggi: dikutip, minimal 20 karakter.
@@ -162,17 +169,62 @@ def pindai_berkas(jalur: str) -> list[Temuan]:
     return pindai_teks(isi, nama_berkas=jalur)
 
 
-def pindai_jalur(jalur: str) -> list[Temuan]:
+def _root_abaikan(jalur: str) -> str:
+    """Root tempat .repoguardignore dibaca.
+
+    Untuk direktori: direktori itu sendiri. Untuk satu berkas: telusuri ke
+    atas dari direktori berkas sampai ketemu .repoguardignore (seperti
+    .gitignore yang dicari ke atas); kalau tidak ada, direktori berkas.
+    """
+    if os.path.isdir(jalur):
+        return jalur
+    direktori = os.path.dirname(os.path.abspath(jalur))
+    while True:
+        if os.path.isfile(os.path.join(direktori, NAMA_BERKAS_ABAIKAN)):
+            return direktori
+        induk = os.path.dirname(direktori)
+        if induk == direktori:
+            return os.path.dirname(os.path.abspath(jalur))
+        direktori = induk
+
+
+def pindai_jalur(
+    jalur: str, pola_tambahan: list[str] | None = None
+) -> list[Temuan]:
     """Pindai satu berkas atau seluruh isi direktori (rekursif).
 
     Direktori yang dilewati: .git, node_modules, __pycache__, dan kawan-kawan
-    (lihat DIREKTORI_DILEWATI). Hasil diurutkan per berkas lalu per baris.
+    (lihat DIREKTORI_DILEWATI). Berkas dan direktori yang cocok dengan
+    ``.repoguardignore`` di root pindai atau dengan ``pola_tambahan``
+    (dari flag ``--abaikan``) juga dilewati. Pola yang tidak valid di
+    ``.repoguardignore`` dilewati dengan peringatan ke stderr. Hasil
+    diurutkan per berkas lalu per baris.
     """
+    root = _root_abaikan(jalur)
+    pola_mentah = baca_pola_abaikan(root) + list(pola_tambahan or [])
+    pola_abaikan, peringatan = saring_pola(pola_mentah)
+    for pesan in peringatan:
+        print(f"RepoGuard: {pesan}", file=sys.stderr)
+
+    def diabaikan(rel: str, apakah_dir: bool = False) -> bool:
+        return apakah_diabaikan(rel, pola_abaikan, apakah_dir)
+
     temuan: list[Temuan] = []
     if os.path.isfile(jalur):
+        rel = os.path.relpath(jalur, root)
+        if diabaikan(rel):
+            return []
         return pindai_berkas(jalur)
     for akar, direktori, berkas in os.walk(jalur):
-        direktori[:] = sorted(d for d in direktori if d not in DIREKTORI_DILEWATI)
+        direktori[:] = sorted(
+            d
+            for d in direktori
+            if d not in DIREKTORI_DILEWATI
+            and not diabaikan(os.path.relpath(os.path.join(akar, d), root), True)
+        )
         for nama in sorted(berkas):
-            temuan.extend(pindai_berkas(os.path.join(akar, nama)))
+            jalur_berkas = os.path.join(akar, nama)
+            if diabaikan(os.path.relpath(jalur_berkas, root)):
+                continue
+            temuan.extend(pindai_berkas(jalur_berkas))
     return temuan
