@@ -1,7 +1,9 @@
 """Perintah pasang-hook: tulis git pre-commit hook yang menjalankan RepoGuard.
 
 Hook yang ditulis adalah skrip shell kecil: pindah ke root repo, lalu
-jalankan ``python3 -m repoguard pindai``. Kalau pemindaian menemukan
+jalankan ``python3 -m repoguard pindai --staged`` — hanya perubahan
+yang sudah di-stage (``git add``) yang dicek, jadi berkas yang belum
+mau di-commit tidak ikut menghalangi. Kalau pemindaian menemukan
 rahasia, RepoGuard keluar dengan kode 1 dan commit otomatis batal.
 """
 
@@ -14,8 +16,9 @@ ISI_HOOK = """#!/bin/sh
 # RepoGuard — batalkan commit kalau ada rahasia yang terdeteksi.
 # Dibuat oleh `repoguard pasang-hook`. Hapus berkas ini untuk melepas hook.
 cd "$(git rev-parse --show-toplevel)" || exit 1
-exec python3 -m repoguard pindai
+exec python3 -m repoguard pindai --staged
 """
+
 
 
 def cari_git_dir(mulai: str = ".") -> str | None:

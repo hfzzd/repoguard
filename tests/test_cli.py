@@ -227,5 +227,123 @@ class TestCliPolaKustom(unittest.TestCase):
         self.assertIn("tidak bisa dikompilasi", hasil.stderr)
 
 
+class TestCliStaged(unittest.TestCase):
+    """`pindai --staged` di repo git sementara di /tmp."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        subprocess.run(
+            ["git", "init", "-q", self.root],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _tulis(self, nama, isi):
+        jalur = os.path.join(self.root, nama)
+        with open(jalur, "w", encoding="utf-8") as fh:
+            fh.write(isi)
+        return jalur
+
+    def _git_add(self, *nama):
+        subprocess.run(
+            ["git", "add", *nama],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+    def test_staged_dengan_rahasia_keluar_1_nomor_baris_benar(self):
+        self._tulis(
+            "config.py",
+            'nama = "Budi"\nversi = "1.0.0"\n' + CONTOH_RAHASIA,
+        )
+        self._git_add("config.py")
+        hasil = jalankan_cli("pindai", "--staged", cwd=self.root)
+        self.assertEqual(hasil.returncode, 1)
+        self.assertIn("aws-access-key", hasil.stdout)
+        self.assertIn("baris 3", hasil.stdout)
+
+    def test_belum_di_stage_tidak_ikut_dipindai(self):
+        self._tulis("config.py", CONTOH_RAHASIA)
+        # Sengaja TIDAK git add — rahasia belum mau di-commit.
+        hasil = jalankan_cli("pindai", "--staged", cwd=self.root)
+        self.assertEqual(hasil.returncode, 0)
+        self.assertIn("Bersih", hasil.stdout)
+
+    def test_staged_bersih_keluar_0(self):
+        self._tulis("bersih.py", 'nama = "Budi Santoso"\n')
+        self._git_add("bersih.py")
+        hasil = jalankan_cli("pindai", "--staged", cwd=self.root)
+        self.assertEqual(hasil.returncode, 0)
+
+    def test_staged_dengan_pola_kustom(self):
+        import json
+
+        berkas_pola = self._tulis(
+            "pola.json",
+            json.dumps(
+                {
+                    "pola": [
+                        {
+                            "nama": "token-internal",
+                            "regex": "INTERNAL-[0-9]{6}",
+                            "deskripsi": "Token internal (contoh)",
+                        }
+                    ]
+                }
+            ),
+        )
+        self._tulis("config.py", 'token = "INTERNAL-123456"\n')
+        self._git_add("config.py")
+        hasil = jalankan_cli(
+            "pindai", "--staged", "--pola", berkas_pola, cwd=self.root
+        )
+        self.assertEqual(hasil.returncode, 1)
+        self.assertIn("token-internal", hasil.stdout)
+
+    def test_di_luar_repo_git_keluar_2_ramah(self):
+        tmp_luar = tempfile.TemporaryDirectory()
+        try:
+            hasil = jalankan_cli("pindai", "--staged", cwd=tmp_luar.name)
+        finally:
+            tmp_luar.cleanup()
+        self.assertEqual(hasil.returncode, 2)
+        self.assertIn("Bukan repo git", hasil.stderr)
+
+
+class TestHookMemakaiStaged(unittest.TestCase):
+    def test_isi_hook_memakai_pindai_staged(self):
+        from repoguard.hook import ISI_HOOK
+
+        self.assertIn("pindai --staged", ISI_HOOK)
+
+    def test_pasang_hook_menulis_hook_staged(self):
+        from repoguard.hook import pasang_hook
+
+        tmp = tempfile.TemporaryDirectory()
+        try:
+            subprocess.run(
+                ["git", "init", "-q", tmp.name],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            kode, _pesan = pasang_hook(mulai=tmp.name)
+            self.assertEqual(kode, 0)
+            with open(
+                os.path.join(tmp.name, ".git", "hooks", "pre-commit"),
+                encoding="utf-8",
+            ) as fh:
+                self.assertIn("pindai --staged", fh.read())
+        finally:
+            tmp.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()
