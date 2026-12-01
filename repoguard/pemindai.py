@@ -79,6 +79,18 @@ class Temuan:
             return "*" * len(teks)
         return teks[:4] + "*" * (len(teks) - 8) + teks[-4:]
 
+    def ke_dict(self) -> dict:
+        """Representasi JSON temuan; potongan selalu tersensor."""
+        return {
+            "berkas": self.berkas,
+            "baris": self.baris,
+            "kolom": self.kolom,
+            "pola": self.pola,
+            "deskripsi": self.deskripsi,
+            "tingkat": self.tingkat,
+            "potongan": self.sensor(),
+        }
+
 
 def entropi_shannon(teks: str) -> float:
     """Hitung entropi Shannon (bit per karakter) dari sebuah string."""

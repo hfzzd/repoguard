@@ -78,6 +78,51 @@ class TestCliPindai(unittest.TestCase):
         self.assertEqual(hasil.returncode, 0)
 
 
+class TestCliJson(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _tulis(self, nama, isi):
+        jalur = os.path.join(self.root, nama)
+        with open(jalur, "w", encoding="utf-8") as fh:
+            fh.write(isi)
+        return jalur
+
+    def test_json_dengan_temuan_keluar_1_dan_bisa_diparse(self):
+        import json
+
+        jalur = self._tulis("config.py", CONTOH_RAHASIA)
+        hasil = jalankan_cli("pindai", jalur, "--json")
+        self.assertEqual(hasil.returncode, 1)
+        laporan = json.loads(hasil.stdout)
+        self.assertFalse(laporan["bersih"])
+        self.assertEqual(laporan["jumlah"], 1)
+        self.assertEqual(laporan["ringkasan"], {"tinggi": 1, "sedang": 0})
+        temuan = laporan["temuan"][0]
+        self.assertEqual(temuan["pola"], "aws-access-key")
+        self.assertEqual(temuan["baris"], 1)
+        self.assertEqual(temuan["berkas"], jalur)
+        # Potongan tersensor: rahasia utuh tidak boleh muncul di JSON.
+        self.assertNotIn("AKIAIOSFODNN7EXAMPLE", hasil.stdout)
+        self.assertIn("AKIA", temuan["potongan"])
+
+    def test_json_bersih_keluar_0(self):
+        import json
+
+        self._tulis("bersih.py", 'nama = "Budi Santoso"\n')
+        hasil = jalankan_cli("pindai", self.root, "--json")
+        self.assertEqual(hasil.returncode, 0)
+        laporan = json.loads(hasil.stdout)
+        self.assertTrue(laporan["bersih"])
+        self.assertEqual(laporan["jumlah"], 0)
+        self.assertEqual(laporan["temuan"], [])
+        self.assertEqual(laporan["ringkasan"], {"tinggi": 0, "sedang": 0})
+
+
 class TestCliPolaDanVersi(unittest.TestCase):
     def test_pola_menampilkan_daftar(self):
         hasil = jalankan_cli("pola")

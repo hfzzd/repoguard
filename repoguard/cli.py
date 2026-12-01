@@ -1,12 +1,17 @@
 """Antarmuka baris perintah RepoGuard.
 
 Perintah:
-    repoguard pindai [JALUR] [--abaikan POLA ...]
+    repoguard pindai [JALUR] [--abaikan POLA ...] [--json]
                                    Pindai berkas atau direktori (bawaan: .)
     repoguard pola                 Tampilkan semua pola rahasia yang dipindai
     repoguard pasang-hook [--timpa]
                                    Pasang git pre-commit hook
     repoguard --version            Tampilkan versi
+
+Mode --json mencetak satu objek JSON ke stdout (cocok untuk CI dan
+perkakas lain): {"bersih": bool, "jumlah": n, "temuan": [...],
+"ringkasan": {"tinggi": n, "sedang": n}}. Potongan rahasia di JSON
+tetap tersensor, sama seperti keluaran teks.
 
 Kode keluar: 0 kalau bersih, 1 kalau ada rahasia ditemukan, 2 kalau
 penggunaan salah (mis. jalur tidak ada). Kode 1 inilah yang membuat
@@ -17,6 +22,7 @@ otomatis saat ada rahasia.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 
@@ -41,7 +47,9 @@ def _tampilkan_temuan(temuan: list[Temuan]) -> None:
         print(f"    -> {t.sensor()}")
 
 
-def _perintah_pindai(jalur: str, pola_tambahan: list[str] | None = None) -> int:
+def _perintah_pindai(
+    jalur: str, pola_tambahan: list[str] | None = None, sebagai_json: bool = False
+) -> int:
     if not os.path.exists(jalur):
         print(f"Jalur tidak ditemukan: {jalur}", file=sys.stderr)
         return 2
@@ -54,6 +62,16 @@ def _perintah_pindai(jalur: str, pola_tambahan: list[str] | None = None) -> int:
             )
             return 2
     temuan = pindai_jalur(jalur, pola_tambahan=pola_tambahan)
+    if sebagai_json:
+        tinggi = sum(1 for t in temuan if t.tingkat == "tinggi")
+        laporan = {
+            "bersih": not temuan,
+            "jumlah": len(temuan),
+            "temuan": [t.ke_dict() for t in temuan],
+            "ringkasan": {"tinggi": tinggi, "sedang": len(temuan) - tinggi},
+        }
+        print(json.dumps(laporan, indent=2, ensure_ascii=False))
+        return 0 if not temuan else 1
     if not temuan:
         print("Bersih — tidak ada rahasia yang ditemukan. Aman untuk commit.")
         return 0
@@ -115,6 +133,14 @@ def _buat_parser() -> argparse.ArgumentParser:
             "(boleh dipakai berulang; lihat .repoguardignore)"
         ),
     )
+    pindai.add_argument(
+        "--json",
+        action="store_true",
+        help=(
+            "Cetak hasil sebagai satu objek JSON "
+            "(untuk CI dan perkakas lain; kode keluar tetap 0/1/2)"
+        ),
+    )
     sub.add_parser("pola", help="Tampilkan semua pola rahasia yang dipindai")
     hook = sub.add_parser(
         "pasang-hook", help="Pasang git pre-commit hook RepoGuard"
@@ -131,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = _buat_parser()
     args = parser.parse_args(argv)
     if args.perintah == "pindai":
-        return _perintah_pindai(args.jalur, args.abaikan)
+        return _perintah_pindai(args.jalur, args.abaikan, args.json)
     if args.perintah == "pola":
         return _perintah_pola()
     if args.perintah == "pasang-hook":
