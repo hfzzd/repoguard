@@ -150,5 +150,156 @@ class TestPolaTidakMenemukanTeksBersih(unittest.TestCase):
                     )
 
 
+
+
+# --- Pola kustom dari berkas JSON ---------------------------------------
+
+import json
+import os
+import tempfile
+
+from repoguard.pemindai import pindai_teks
+from repoguard.pola import KesalahanPolaKustom, muat_pola_kustom
+
+# Pola kustom contoh: token internal perusahaan (bukan format rahasia
+# sungguhan) — dipakai untuk membuktikan pola kustom ikut dipindai.
+POLA_KUSTOM_VALID = {
+    "pola": [
+        {
+            "nama": "token-internal",
+            "regex": r"INTERNAL-[0-9]{6}",
+            "deskripsi": "Token internal perusahaan (contoh)",
+            "tingkat": "sedang",
+        },
+        {
+            "nama": "kunci-rahasia-tim",
+            "regex": r"TIMKUNCI-[A-Z]{4}-[0-9]{4}",
+            "deskripsi": "Kunci tim (contoh)",
+        },
+    ]
+}
+
+
+class TestMuatPolaKustom(unittest.TestCase):
+    """Berkas JSON pola kustom dimuat dan divalidasi dengan ramah."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _tulis_json(self, nama, data):
+        jalur = os.path.join(self.root, nama)
+        with open(jalur, "w", encoding="utf-8") as fh:
+            if isinstance(data, str):
+                fh.write(data)
+            else:
+                json.dump(data, fh)
+        return jalur
+
+    def test_berkas_valid_dimuat(self):
+        jalur = self._tulis_json("pola.json", POLA_KUSTOM_VALID)
+        pola = muat_pola_kustom(jalur)
+        self.assertEqual(len(pola), 2)
+        self.assertEqual(pola[0].nama, "token-internal")
+        self.assertEqual(pola[0].tingkat, "sedang")
+        # Tingkat bawaan kalau tidak ditulis: "tinggi".
+        self.assertEqual(pola[1].tingkat, "tinggi")
+
+    def test_pola_kustom_menemukan_contohnya(self):
+        jalur = self._tulis_json("pola.json", POLA_KUSTOM_VALID)
+        pola = muat_pola_kustom(jalur)
+        temuan = pindai_teks(
+            'token = "INTERNAL-123456"\n', pola_kustom=pola
+        )
+        self.assertEqual(len(temuan), 1)
+        self.assertEqual(temuan[0].pola, "token-internal")
+        self.assertEqual(temuan[0].tingkat, "sedang")
+
+    def test_pola_bawaan_tetap_jalan_bersama_pola_kustom(self):
+        jalur = self._tulis_json("pola.json", POLA_KUSTOM_VALID)
+        pola = muat_pola_kustom(jalur)
+        temuan = pindai_teks(
+            'aws_key = "AKIAIOSFODNN7EXAMPLE"\n'
+            'token = "INTERNAL-123456"\n',
+            pola_kustom=pola,
+        )
+        self.assertEqual(
+            {t.pola for t in temuan}, {"aws-access-key", "token-internal"}
+        )
+
+    def test_berkas_tidak_ada_ditolak_ramah(self):
+        with self.assertRaises(KesalahanPolaKustom) as cm:
+            muat_pola_kustom(os.path.join(self.root, "tak-ada.json"))
+        self.assertIn("tidak ditemukan", str(cm.exception))
+
+    def test_json_tidak_valid_ditolak_ramah(self):
+        jalur = self._tulis_json("rusak.json", "{bukan json")
+        with self.assertRaises(KesalahanPolaKustom) as cm:
+            muat_pola_kustom(jalur)
+        self.assertIn("bukan JSON yang valid", str(cm.exception))
+
+    def test_tanpa_kunci_pola_ditolak_ramah(self):
+        jalur = self._tulis_json("kosong.json", {"bukan": []})
+        with self.assertRaises(KesalahanPolaKustom) as cm:
+            muat_pola_kustom(jalur)
+        self.assertIn('"pola"', str(cm.exception))
+
+    def test_regex_tidak_bisa_dikompilasi_ditolak_ramah(self):
+        jalur = self._tulis_json(
+            "pola.json",
+            {"pola": [{"nama": "rusak", "regex": "([a-z", "deskripsi": "x"}]},
+        )
+        with self.assertRaises(KesalahanPolaKustom) as cm:
+            muat_pola_kustom(jalur)
+        self.assertIn("tidak bisa dikompilasi", str(cm.exception))
+
+    def test_nama_kosong_ditolak_ramah(self):
+        jalur = self._tulis_json(
+            "pola.json",
+            {"pola": [{"nama": "  ", "regex": "abc", "deskripsi": "x"}]},
+        )
+        with self.assertRaises(KesalahanPolaKustom) as cm:
+            muat_pola_kustom(jalur)
+        self.assertIn("nama", str(cm.exception))
+
+    def test_tingkat_tidak_valid_ditolak_ramah(self):
+        jalur = self._tulis_json(
+            "pola.json",
+            {
+                "pola": [
+                    {
+                        "nama": "aneh",
+                        "regex": "abc",
+                        "deskripsi": "x",
+                        "tingkat": "parah",
+                    }
+                ]
+            },
+        )
+        with self.assertRaises(KesalahanPolaKustom) as cm:
+            muat_pola_kustom(jalur)
+        self.assertIn("tinggi", str(cm.exception))
+
+    def test_nama_sama_dengan_pola_bawaan_ditolak_ramah(self):
+        jalur = self._tulis_json(
+            "pola.json",
+            {
+                "pola": [
+                    {
+                        "nama": "aws-access-key",
+                        "regex": "abc",
+                        "deskripsi": "x",
+                    }
+                ]
+            },
+        )
+        with self.assertRaises(KesalahanPolaKustom) as cm:
+            muat_pola_kustom(jalur)
+        self.assertIn("sudah dipakai", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

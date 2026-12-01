@@ -1,12 +1,23 @@
 """Antarmuka baris perintah RepoGuard.
 
 Perintah:
-    repoguard pindai [JALUR] [--abaikan POLA ...] [--json]
+    repoguard pindai [JALUR] [--abaikan POLA ...] [--json] [--pola BERKAS ...]
+                                   [--staged]
                                    Pindai berkas atau direktori (bawaan: .)
     repoguard pola                 Tampilkan semua pola rahasia yang dipindai
     repoguard pasang-hook [--timpa]
                                    Pasang git pre-commit hook
     repoguard --version            Tampilkan versi
+
+Pola kustom (--pola) dibaca dari berkas JSON berisi
+{"pola": [{"nama": ..., "regex": ..., "deskripsi": ..., "tingkat": ...}]}
+dan dipindai bersama 15 pola bawaan + detektor entropi. Berkas pola
+yang rusak (tidak ada, JSON tidak valid, regex salah, nama/tingkat
+tidak valid) ditolak dengan pesan ramah dan kode keluar 2.
+
+Mode --staged memindai hanya perubahan yang sudah `git add` (bukan
+seluruh repo); nomor baris temuan adalah nomor baris di berkas baru.
+Di luar repo git, atau kalau git tidak ada, keluar dengan kode 2.
 
 Mode --json mencetak satu objek JSON ke stdout (cocok untuk CI dan
 perkakas lain): {"bersih": bool, "jumlah": n, "temuan": [...],
@@ -29,8 +40,8 @@ import sys
 from repoguard import __version__
 from repoguard.abaikan import validasi_pola
 from repoguard.hook import pasang_hook
-from repoguard.pemindai import Temuan, pindai_jalur
-from repoguard.pola import POLA_RAHASIA
+from repoguard.pemindai import Temuan, pindai_jalur, pindai_staged
+from repoguard.pola import POLA_RAHASIA, KesalahanPolaKustom, muat_pola_kustom
 
 
 def _tampilkan_temuan(temuan: list[Temuan]) -> None:
@@ -47,21 +58,8 @@ def _tampilkan_temuan(temuan: list[Temuan]) -> None:
         print(f"    -> {t.sensor()}")
 
 
-def _perintah_pindai(
-    jalur: str, pola_tambahan: list[str] | None = None, sebagai_json: bool = False
-) -> int:
-    if not os.path.exists(jalur):
-        print(f"Jalur tidak ditemukan: {jalur}", file=sys.stderr)
-        return 2
-    for pola in pola_tambahan or []:
-        kesalahan = validasi_pola(pola)
-        if kesalahan is not None:
-            print(
-                f"{kesalahan} — perbaiki penulisannya ya, lalu coba lagi.",
-                file=sys.stderr,
-            )
-            return 2
-    temuan = pindai_jalur(jalur, pola_tambahan=pola_tambahan)
+def _cetak_hasil(temuan: list[Temuan], sebagai_json: bool) -> int:
+    """Cetak temuan (teks atau JSON) dan kembalikan kode keluar 0/1."""
     if sebagai_json:
         tinggi = sum(1 for t in temuan if t.tingkat == "tinggi")
         laporan = {
@@ -90,6 +88,43 @@ def _perintah_pindai(
         "secret manager sebelum commit."
     )
     return 1
+
+
+def _perintah_pindai(
+    jalur: str,
+    pola_tambahan: list[str] | None = None,
+    sebagai_json: bool = False,
+    berkas_pola: list[str] | None = None,
+    staged: bool = False,
+) -> int:
+    pola_kustom = []
+    for berkas in berkas_pola or []:
+        try:
+            pola_kustom.extend(muat_pola_kustom(berkas))
+        except KesalahanPolaKustom as galat:
+            print(str(galat), file=sys.stderr)
+            return 2
+    if staged:
+        temuan, kesalahan = pindai_staged(pola_kustom=pola_kustom)
+        if kesalahan is not None:
+            print(kesalahan, file=sys.stderr)
+            return 2
+        return _cetak_hasil(temuan, sebagai_json)
+    if not os.path.exists(jalur):
+        print(f"Jalur tidak ditemukan: {jalur}", file=sys.stderr)
+        return 2
+    for pola in pola_tambahan or []:
+        kesalahan = validasi_pola(pola)
+        if kesalahan is not None:
+            print(
+                f"{kesalahan} — perbaiki penulisannya ya, lalu coba lagi.",
+                file=sys.stderr,
+            )
+            return 2
+    temuan = pindai_jalur(
+        jalur, pola_tambahan=pola_tambahan, pola_kustom=pola_kustom
+    )
+    return _cetak_hasil(temuan, sebagai_json)
 
 
 def _perintah_pola() -> int:
@@ -141,6 +176,25 @@ def _buat_parser() -> argparse.ArgumentParser:
             "(untuk CI dan perkakas lain; kode keluar tetap 0/1/2)"
         ),
     )
+    pindai.add_argument(
+        "--pola",
+        action="append",
+        default=[],
+        metavar="BERKAS",
+        help=(
+            "Berkas JSON berisi pola kustom "
+            '({"pola": [{"nama": ..., "regex": ..., "deskripsi": ..., '
+            '"tingkat": "tinggi"|"sedang"}]}); boleh dipakai berulang'
+        ),
+    )
+    pindai.add_argument(
+        "--staged",
+        action="store_true",
+        help=(
+            "Pindai hanya perubahan yang sudah di-stage (git add), "
+            "bukan seluruh repo"
+        ),
+    )
     sub.add_parser("pola", help="Tampilkan semua pola rahasia yang dipindai")
     hook = sub.add_parser(
         "pasang-hook", help="Pasang git pre-commit hook RepoGuard"
@@ -157,7 +211,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = _buat_parser()
     args = parser.parse_args(argv)
     if args.perintah == "pindai":
-        return _perintah_pindai(args.jalur, args.abaikan, args.json)
+        return _perintah_pindai(
+            args.jalur, args.abaikan, args.json, args.pola, args.staged
+        )
     if args.perintah == "pola":
         return _perintah_pola()
     if args.perintah == "pasang-hook":

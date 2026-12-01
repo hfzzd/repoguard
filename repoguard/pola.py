@@ -9,6 +9,8 @@ string panjang yang tidak bersalah — itu urusan detektor entropi di
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from dataclasses import dataclass
 
@@ -24,6 +26,105 @@ class Pola:
 
     def kompilasi(self) -> "re.Pattern[str]":
         return re.compile(self.regex)
+
+
+TINGKAT_VALID = ("tinggi", "sedang")
+
+
+class KesalahanPolaKustom(ValueError):
+    """Berkas pola kustom bermasalah; pesannya ramah untuk pengguna."""
+
+
+def muat_pola_kustom(jalur: str) -> list[Pola]:
+    """Muat pola kustom dari berkas JSON.
+
+    Format berkas::
+
+        {"pola": [{"nama": "...", "regex": "...",
+                   "deskripsi": "...", "tingkat": "tinggi"}]}
+
+    ``deskripsi`` boleh dikosongkan (dipakai nama pola), ``tingkat``
+    bawaan "tinggi" dan harus "tinggi" atau "sedang". Nama pola tidak
+    boleh kosong, duplikat, atau sama dengan pola bawaan; regex harus
+    bisa dikompilasi. Kalau ada yang tidak beres, lempar
+    :class:`KesalahanPolaKustom` dengan pesan Bahasa Indonesia yang jelas.
+    """
+    if not os.path.isfile(jalur):
+        raise KesalahanPolaKustom(
+            f"Berkas pola tidak ditemukan: {jalur} — periksa lagi "
+            "penulisan jalurnya ya."
+        )
+    try:
+        with open(jalur, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except json.JSONDecodeError:
+        raise KesalahanPolaKustom(
+            f"Berkas pola bukan JSON yang valid: {jalur} — periksa lagi "
+            "kurung kurawal, koma, dan tanda kutipnya."
+        )
+    except OSError:
+        raise KesalahanPolaKustom(
+            f"Berkas pola tidak bisa dibaca: {jalur} — periksa izin bacanya."
+        )
+    if not isinstance(data, dict) or not isinstance(data.get("pola"), list):
+        raise KesalahanPolaKustom(
+            f"Berkas pola harus berisi objek JSON dengan kunci \"pola\" "
+            f"yang berisi daftar pola: {jalur}."
+        )
+    nama_bawaan = {pola.nama for pola in POLA_RAHASIA}
+    pola_kustom: list[Pola] = []
+    nama_terlihat: set[str] = set()
+    for nomor, entri in enumerate(data["pola"], start=1):
+        if not isinstance(entri, dict):
+            raise KesalahanPolaKustom(
+                f"Pola ke-{nomor} di {jalur} harus berupa objek, bukan "
+                f"{type(entri).__name__}."
+            )
+        nama = entri.get("nama")
+        if not isinstance(nama, str) or not nama.strip():
+            raise KesalahanPolaKustom(
+                f"Pola ke-{nomor} di {jalur} tidak punya nama yang valid "
+                "— isi \"nama\" dengan teks, mis. \"token-internal\"."
+            )
+        if nama in nama_bawaan:
+            raise KesalahanPolaKustom(
+                f'Nama pola "{nama}" di {jalur} sudah dipakai pola bawaan '
+                "— pilih nama lain."
+            )
+        if nama in nama_terlihat:
+            raise KesalahanPolaKustom(
+                f'Nama pola "{nama}" muncul dua kali di {jalur} — '
+                "setiap nama pola harus unik."
+            )
+        regex = entri.get("regex")
+        if not isinstance(regex, str) or not regex:
+            raise KesalahanPolaKustom(
+                f'Pola "{nama}" di {jalur} tidak punya regex yang valid '
+                "— isi \"regex\" dengan ekspresi reguler."
+            )
+        try:
+            re.compile(regex)
+        except re.error as galat:
+            raise KesalahanPolaKustom(
+                f'Regex pola "{nama}" di {jalur} tidak bisa dikompilasi: '
+                f"{galat} — perbaiki penulisannya ya."
+            )
+        tingkat = entri.get("tingkat", "tinggi")
+        if tingkat not in TINGKAT_VALID:
+            raise KesalahanPolaKustom(
+                f'Tingkat pola "{nama}" di {jalur} harus "tinggi" atau '
+                f'"sedang", bukan {tingkat!r}.'
+            )
+        deskripsi = entri.get("deskripsi") or nama
+        if not isinstance(deskripsi, str):
+            raise KesalahanPolaKustom(
+                f'Deskripsi pola "{nama}" di {jalur} harus berupa teks.'
+            )
+        pola_kustom.append(
+            Pola(nama=nama, regex=regex, deskripsi=deskripsi, tingkat=tingkat)
+        )
+        nama_terlihat.add(nama)
+    return pola_kustom
 
 
 POLA_RAHASIA: tuple[Pola, ...] = (

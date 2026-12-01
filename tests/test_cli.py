@@ -148,5 +148,84 @@ class TestCliPolaDanVersi(unittest.TestCase):
         self.assertIn("pindai", hasil.stdout)
 
 
+class TestCliPolaKustom(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _tulis(self, nama, isi):
+        jalur = os.path.join(self.root, nama)
+        with open(jalur, "w", encoding="utf-8") as fh:
+            fh.write(isi)
+        return jalur
+
+    def _tulis_pola(self, data):
+        import json
+
+        return self._tulis("pola.json", json.dumps(data, ensure_ascii=False))
+
+    def test_pola_kustom_menemukan_contohnya(self):
+        berkas_pola = self._tulis_pola(
+            {
+                "pola": [
+                    {
+                        "nama": "token-internal",
+                        "regex": "INTERNAL-[0-9]{6}",
+                        "deskripsi": "Token internal perusahaan (contoh)",
+                        "tingkat": "sedang",
+                    }
+                ]
+            }
+        )
+        jalur = self._tulis("config.py", 'token = "INTERNAL-123456"\n')
+        hasil = jalankan_cli("pindai", jalur, "--pola", berkas_pola)
+        self.assertEqual(hasil.returncode, 1)
+        self.assertIn("token-internal", hasil.stdout)
+
+    def test_pola_bawaan_tetap_jalan_dengan_pola_kustom(self):
+        berkas_pola = self._tulis_pola(
+            {
+                "pola": [
+                    {
+                        "nama": "token-internal",
+                        "regex": "INTERNAL-[0-9]{6}",
+                        "deskripsi": "Token internal (contoh)",
+                    }
+                ]
+            }
+        )
+        jalur = self._tulis("config.py", CONTOH_RAHASIA)
+        hasil = jalankan_cli("pindai", jalur, "--pola", berkas_pola)
+        self.assertEqual(hasil.returncode, 1)
+        self.assertIn("aws-access-key", hasil.stdout)
+
+    def test_berkas_pola_tidak_ada_keluar_2_ramah(self):
+        jalur = self._tulis("config.py", CONTOH_RAHASIA)
+        hasil = jalankan_cli(
+            "pindai", jalur, "--pola", os.path.join(self.root, "tak-ada.json")
+        )
+        self.assertEqual(hasil.returncode, 2)
+        self.assertIn("tidak ditemukan", hasil.stderr)
+
+    def test_berkas_pola_rusak_keluar_2_ramah(self):
+        berkas_pola = self._tulis("pola.json", "{bukan json")
+        jalur = self._tulis("config.py", CONTOH_RAHASIA)
+        hasil = jalankan_cli("pindai", jalur, "--pola", berkas_pola)
+        self.assertEqual(hasil.returncode, 2)
+        self.assertIn("bukan JSON yang valid", hasil.stderr)
+
+    def test_regex_pola_rusak_keluar_2_ramah(self):
+        berkas_pola = self._tulis_pola(
+            {"pola": [{"nama": "rusak", "regex": "([a-z", "deskripsi": "x"}]}
+        )
+        jalur = self._tulis("config.py", CONTOH_RAHASIA)
+        hasil = jalankan_cli("pindai", jalur, "--pola", berkas_pola)
+        self.assertEqual(hasil.returncode, 2)
+        self.assertIn("tidak bisa dikompilasi", hasil.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
