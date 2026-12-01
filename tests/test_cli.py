@@ -140,7 +140,7 @@ class TestCliPolaDanVersi(unittest.TestCase):
     def test_version(self):
         hasil = jalankan_cli("--version")
         self.assertEqual(hasil.returncode, 0)
-        self.assertIn("repoguard 0.1.0", hasil.stdout)
+        self.assertIn("repoguard 0.2.0", hasil.stdout)
 
     def test_tanpa_perintah_menampilkan_bantuan(self):
         hasil = jalankan_cli()
