@@ -6,6 +6,13 @@ dikutip, panjangnya minimal 20 karakter, dan entropi Shannon-nya tinggi
 (>= 4,5 bit per karakter) dicurigai sebagai token acak — misalnya kunci
 yang formatnya tidak dikenal. Potongan rahasia yang ditampilkan selalu
 disensor sebagian supaya laporan aman dibagikan.
+
+Berkas lockfile (package-lock.json, yarn.lock, dan sejenisnya) dilewati
+saat memindai direktori: berkas itu digenerate otomatis dan penuh hash
+publik paket, bukan rahasia. Baris field ``"integrity": "sha512-..."``
+juga dilewati di berkas apa pun — hash itu hash publik paket npm, bukan
+token. Berkas lockfile yang disebut eksplisit sebagai jalur tetap
+dipindai (niat pengguna jelas), tapi baris integrity-nya tetap dilewati.
 """
 
 from __future__ import annotations
@@ -28,6 +35,29 @@ from repoguard.pola import POLA_RAHASIA
 _ENTROPI_MIN = 4.5
 _PANJANG_ENTROPI_MIN = 20
 _RE_STRING_DIKUTIP = re.compile(r"""['"]([A-Za-z0-9_\-+/=]{20,})['"]""")
+
+# Baris field "integrity" di lockfile npm: hash publik paket, bukan rahasia.
+_RE_INTEGRITY = re.compile(
+    r"""^\s*"integrity"\s*:\s*"sha(?:256|384|512)-[A-Za-z0-9+/=]+",?\s*$"""
+)
+
+# Berkas lockfile yang dilewati saat memindai direktori (digenerate
+# otomatis; isinya hash publik paket). Jalur eksplisit tetap dipindai.
+BERKAS_LOCKFILE = frozenset(
+    {
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "pnpm-lock.yml",
+        "bun.lockb",
+        "composer.lock",
+        "Pipfile.lock",
+        "poetry.lock",
+        "Gemfile.lock",
+        "go.sum",
+        "Cargo.lock",
+    }
+)
 
 # Direktori yang tidak pernah dipindai saat menelusuri sebuah direktori.
 DIREKTORI_DILEWATI = frozenset(
@@ -113,6 +143,9 @@ def pindai_teks(teks: str, nama_berkas: str = "<teks>") -> list[Temuan]:
     ]
     temuan: list[Temuan] = []
     for nomor, baris in enumerate(teks.splitlines(), start=1):
+        if _RE_INTEGRITY.match(baris):
+            # Hash integrity lockfile npm: hash publik paket, bukan rahasia.
+            continue
         for pola, regex in pola_terkompilasi:
             for cocok in regex.finditer(baris):
                 # Untuk pola dengan grup tangkap (mis. database-url),
@@ -206,11 +239,13 @@ def pindai_jalur(
     """Pindai satu berkas atau seluruh isi direktori (rekursif).
 
     Direktori yang dilewati: .git, node_modules, __pycache__, dan kawan-kawan
-    (lihat DIREKTORI_DILEWATI). Berkas dan direktori yang cocok dengan
-    ``.repoguardignore`` di root pindai atau dengan ``pola_tambahan``
-    (dari flag ``--abaikan``) juga dilewati. Pola yang tidak valid di
-    ``.repoguardignore`` dilewati dengan peringatan ke stderr. Hasil
-    diurutkan per berkas lalu per baris.
+    (lihat DIREKTORI_DILEWATI). Berkas lockfile (package-lock.json dan
+    sejenisnya, lihat BERKAS_LOCKFILE) juga dilewati saat menelusuri
+    direktori — kecuali disebut eksplisit sebagai jalur. Berkas dan
+    direktori yang cocok dengan ``.repoguardignore`` di root pindai atau
+    dengan ``pola_tambahan`` (dari flag ``--abaikan``) juga dilewati.
+    Pola yang tidak valid di ``.repoguardignore`` dilewati dengan
+    peringatan ke stderr. Hasil diurutkan per berkas lalu per baris.
     """
     root = _root_abaikan(jalur)
     pola_mentah = baca_pola_abaikan(root) + list(pola_tambahan or [])
@@ -235,6 +270,8 @@ def pindai_jalur(
             and not diabaikan(os.path.relpath(os.path.join(akar, d), root), True)
         )
         for nama in sorted(berkas):
+            if nama in BERKAS_LOCKFILE:
+                continue
             jalur_berkas = os.path.join(akar, nama)
             if diabaikan(os.path.relpath(jalur_berkas, root)):
                 continue
